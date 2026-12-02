@@ -1,0 +1,13 @@
+spring:
+  config:
+    import: optional:file:./.env[.properties]
+  sql:
+    init:
+      mode: always
+  application:
+    name: data-quality-system
+  datasource:
+    url: jdbc:mysql://localhost:3307/data_quality
+    username: data_quality
+    password: ${DB_PASSWORD:${MYSQL_PASSWORD}}
+    driver-class-name: com.mysql.cj.jdbc.Driver
