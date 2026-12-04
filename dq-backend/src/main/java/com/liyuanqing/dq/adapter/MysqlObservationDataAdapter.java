@@ -168,6 +168,20 @@ public class MysqlObservationDataAdapter implements ObservationDataAdapter {
         );
     }
 
+    @Override
+    public Optional<String> findLatestBatchId() {
+        List<String> rows = sourceJdbcTemplate.query(
+                """
+                SELECT batch_id
+                FROM raw_record
+                ORDER BY received_at DESC
+                LIMIT 1
+                """,
+                (rs, rowNum) -> rs.getString("batch_id")
+        );
+        return rows.stream().findFirst();
+    }
+
     private static LocalDateTime toLocalDateTime(Timestamp ts) {
         return ts == null ? null : ts.toLocalDateTime();
     }

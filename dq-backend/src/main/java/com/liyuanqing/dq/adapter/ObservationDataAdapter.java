@@ -25,4 +25,6 @@ public interface ObservationDataAdapter {
     List<ObservationView> findSourceRecordsByBatch(String batchId);
 
     List<ObservationView> findTargetRecordsByBatch(String batchId);
+
+    Optional<String> findLatestBatchId();
 }

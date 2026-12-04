@@ -77,3 +77,171 @@ CREATE TABLE IF NOT EXISTS sync_log (
     INDEX idx_sync_log_batch_record (batch_id, record_id),
     INDEX idx_sync_log_task (task_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+USE dq_meta_db;
+
+CREATE TABLE IF NOT EXISTS dq_rule (
+    rule_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    rule_code VARCHAR(64) NOT NULL UNIQUE,
+    rule_name VARCHAR(128) NOT NULL,
+    rule_type VARCHAR(32) NOT NULL,
+    target_layer VARCHAR(32) NOT NULL,
+    dimension VARCHAR(32) NOT NULL DEFAULT 'VALIDITY',
+    weight DECIMAL(6,2) NOT NULL DEFAULT 1.00,
+    params_json JSON NOT NULL,
+    severity VARCHAR(16) NOT NULL DEFAULT 'ERROR',
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    description VARCHAR(500) NULL,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    INDEX idx_dq_rule_type_enabled (rule_type, enabled)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS dq_task (
+    task_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    task_name VARCHAR(128) NOT NULL UNIQUE,
+    description VARCHAR(500) NULL,
+    rule_codes_json JSON NOT NULL,
+    sample_mode VARCHAR(16) NOT NULL DEFAULT 'FULL',
+    sample_value DECIMAL(10,4) NULL,
+    cron_expression VARCHAR(64) NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS dq_task_run (
+    run_id CHAR(36) PRIMARY KEY,
+    task_id BIGINT NULL,
+    batch_id CHAR(36) NOT NULL,
+    trigger_type VARCHAR(24) NOT NULL,
+    sample_mode VARCHAR(16) NOT NULL DEFAULT 'FULL',
+    sample_value DECIMAL(10,4) NULL,
+    total_records INT NOT NULL DEFAULT 0,
+    sampled_records INT NOT NULL DEFAULT 0,
+    status VARCHAR(24) NOT NULL,
+    total_rules INT NOT NULL DEFAULT 0,
+    passed_rules INT NOT NULL DEFAULT 0,
+    failed_rules INT NOT NULL DEFAULT 0,
+    quality_score DECIMAL(5,2) NOT NULL DEFAULT 100.00,
+    dimension_scores_json JSON NULL,
+    started_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    finished_at TIMESTAMP(6) NULL,
+    INDEX idx_dq_task_run_batch (batch_id),
+    INDEX idx_dq_task_run_task (task_id),
+    INDEX idx_dq_task_run_started (started_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS dq_rule_result (
+    result_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    run_id CHAR(36) NOT NULL,
+    rule_code VARCHAR(64) NOT NULL,
+    rule_type VARCHAR(32) NOT NULL,
+    passed BOOLEAN NOT NULL,
+    checked_count INT NOT NULL DEFAULT 0,
+    failed_count INT NOT NULL DEFAULT 0,
+    metric_value DECIMAL(10,4) NULL,
+    summary VARCHAR(500) NOT NULL,
+    INDEX idx_dq_rule_result_run (run_id),
+    INDEX idx_dq_rule_result_code (rule_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS dq_anomaly_sample (
+    sample_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    run_id CHAR(36) NOT NULL,
+    rule_code VARCHAR(64) NOT NULL,
+    batch_id CHAR(36) NOT NULL,
+    record_id CHAR(36) NULL,
+    layer VARCHAR(24) NOT NULL,
+    field_name VARCHAR(64) NULL,
+    actual_value VARCHAR(500) NULL,
+    reason VARCHAR(500) NOT NULL,
+    INDEX idx_dq_anomaly_run_rule (run_id, rule_code),
+    INDEX idx_dq_anomaly_batch_record (batch_id, record_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO dq_rule (rule_code, rule_name, rule_type, target_layer, dimension, weight, params_json, severity, enabled, description) VALUES
+(
+    'NOT_NULL_CORE',
+    '核心标识与观测时间非空校验',
+    'NOT_NULL',
+    'TARGET',
+    'COMPLETENESS',
+    1.50,
+    '{"fields":["station_id","observation_time","satellite_id","signal_code"]}',
+    'ERROR',
+    TRUE,
+    '校验目标端记录的站点、观测时间、卫星号、信号频点不可为空（覆盖 S2 同步置空场景）'
+),
+(
+    'UNIQUE_OBS_KEY',
+    '同批次观测业务主键唯一性校验',
+    'UNIQUE_KEY',
+    'SOURCE',
+    'UNIQUENESS',
+    1.00,
+    '{"keyFields":["station_id","observation_time","satellite_id","signal_code"]}',
+    'WARN',
+    TRUE,
+    '校验同批次内 (station_id, observation_time, satellite_id, signal_code) 不存在重复冲突（覆盖 S5 场景，多接收机冲突需保留核查）'
+),
+(
+    'REGEX_FORMAT',
+    '编码正则与原始报文协议格式校验',
+    'REGEX_FORMAT',
+    'SOURCE',
+    'VALIDITY',
+    1.50,
+    '{"fieldPatterns":{"station_id":"^[A-Z0-9]{4}$","satellite_id":"^C(0[1-9]|[1-5][0-9]|60)$"},"rawForbiddenPatterns":["(^|,)9999\\\\.0(,|$)"]}',
+    'ERROR',
+    TRUE,
+    '校验站名、北斗卫星号格式规范，并检测原始报文中的异常占位符变体如 9999.0（覆盖 S1 场景）'
+),
+(
+    'ENUM_SIGNAL',
+    '北斗观测信号频点枚举校验',
+    'ENUM_VALUES',
+    'SOURCE',
+    'VALIDITY',
+    1.00,
+    '{"field":"signal_code","allowedValues":["B1I","B3I","B1C","B2a"]}',
+    'ERROR',
+    TRUE,
+    '依据 BD 440027.1-2021 校验必采北斗信号频点枚举值'
+),
+(
+    'RANGE_METRICS',
+    '北斗观测指标物理与性能值域校验',
+    'RANGE_METRICS',
+    'SOURCE',
+    'VALIDITY',
+    1.00,
+    '{"ranges":{"pseudorange_m":{"min":19000000,"max":43000000},"cn0_dbhz":{"min":20,"max":60},"elevation_deg":{"min":0,"max":90},"timing_error_ns":{"min":-20,"max":20}}}',
+    'WARN',
+    TRUE,
+    '依据北斗性能规范 3.0 与观测物理范围校验伪距、载噪比、高度角与授时误差（覆盖 S4 场景，物理波动按 WARN 预警）'
+),
+(
+    'SRC_TGT_DIFF',
+    '源端与目标端记录及字段一致性校验',
+    'SRC_TGT_DIFF',
+    'SOURCE_VS_TARGET',
+    'CONSISTENCY',
+    2.00,
+    '{"compareFields":["station_id","observation_time","satellite_id","signal_code","pseudorange_m","cn0_dbhz","elevation_deg","timing_error_ns"]}',
+    'ERROR',
+    TRUE,
+    '跨库内存比对同批次 obs_source 与 obs_target，检出遗漏、多余或字段篡改（覆盖 S2/S3 场景）'
+),
+(
+    'COMPLETENESS_90',
+    '单站批次观测数据完整率校验',
+    'COMPLETENESS',
+    'SOURCE',
+    'COMPLETENESS',
+    1.00,
+    '{"minElevationDeg":10,"windowSeconds":300,"sampleIntervalSeconds":30,"minRate":0.90}',
+    'WARN',
+    TRUE,
+    '依据 GB/T 39396.1-2020 按站统计高度角 >= 10° 的去重有效历元数 / 理论历元数(windowSeconds/sampleIntervalSeconds)，低于 90% 告警（覆盖 S6 场景）'
+);
