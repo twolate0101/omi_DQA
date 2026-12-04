@@ -1,0 +1,28 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: dq-backend
+  config:
+    import: optional:file:../.env[.properties],optional:file:./.env[.properties]
+
+dq:
+  datasource:
+    meta:
+      jdbc-url: jdbc:mysql://localhost:3307/dq_meta_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      username: ${DB_USERNAME:data_quality}
+      password: ${DB_PASSWORD:${MYSQL_PASSWORD}}
+      driver-class-name: com.mysql.cj.jdbc.Driver
+    source:
+      jdbc-url: jdbc:mysql://localhost:3307/dq_source_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      username: ${DB_USERNAME:data_quality}
+      password: ${DB_PASSWORD:${MYSQL_PASSWORD}}
+      driver-class-name: com.mysql.cj.jdbc.Driver
+      read-only: true
+    target:
+      jdbc-url: jdbc:mysql://localhost:3307/dq_target_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      username: ${DB_USERNAME:data_quality}
+      password: ${DB_PASSWORD:${MYSQL_PASSWORD}}
+      driver-class-name: com.mysql.cj.jdbc.Driver
+      read-only: true

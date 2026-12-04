@@ -1,0 +1,28 @@
+package com.liyuanqing.dq.adapter;
+
+import com.liyuanqing.dq.model.TraceModels.CollectLogView;
+import com.liyuanqing.dq.model.TraceModels.ObservationView;
+import com.liyuanqing.dq.model.TraceModels.RawRecordView;
+import com.liyuanqing.dq.model.TraceModels.SyncLogView;
+
+import java.util.List;
+import java.util.Optional;
+
+public interface ObservationDataAdapter {
+
+    Optional<RawRecordView> findRawRecord(String batchId, String recordId);
+
+    Optional<ObservationView> findSourceRecord(String batchId, String recordId);
+
+    Optional<ObservationView> findTargetRecord(String batchId, String recordId);
+
+    List<CollectLogView> findCollectLogs(String batchId, String recordId);
+
+    List<SyncLogView> findSyncLogs(String batchId, String recordId);
+
+    List<RawRecordView> findRawRecordsByBatch(String batchId);
+
+    List<ObservationView> findSourceRecordsByBatch(String batchId);
+
+    List<ObservationView> findTargetRecordsByBatch(String batchId);
+}

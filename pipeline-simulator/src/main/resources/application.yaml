@@ -1,0 +1,21 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: pipeline-simulator
+  config:
+    import: optional:file:../.env[.properties],optional:file:./.env[.properties]
+
+sim:
+  datasource:
+    source:
+      jdbc-url: jdbc:mysql://localhost:3307/dq_source_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      username: ${DB_USERNAME:data_quality}
+      password: ${DB_PASSWORD:${MYSQL_PASSWORD}}
+      driver-class-name: com.mysql.cj.jdbc.Driver
+    target:
+      jdbc-url: jdbc:mysql://localhost:3307/dq_target_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      username: ${DB_USERNAME:data_quality}
+      password: ${DB_PASSWORD:${MYSQL_PASSWORD}}
+      driver-class-name: com.mysql.cj.jdbc.Driver
