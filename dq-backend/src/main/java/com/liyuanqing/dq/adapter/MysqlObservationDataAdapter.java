@@ -5,6 +5,7 @@ import com.liyuanqing.dq.model.TraceModels.ObservationView;
 import com.liyuanqing.dq.model.TraceModels.RawRecordView;
 import com.liyuanqing.dq.model.TraceModels.SyncLogView;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -19,13 +20,24 @@ public class MysqlObservationDataAdapter implements ObservationDataAdapter {
 
     private final JdbcTemplate sourceJdbcTemplate;
     private final JdbcTemplate targetJdbcTemplate;
+    private final String sourceJdbcUrl;
+    private final String targetJdbcUrl;
 
     public MysqlObservationDataAdapter(
             @Qualifier("sourceJdbcTemplate") JdbcTemplate sourceJdbcTemplate,
-            @Qualifier("targetJdbcTemplate") JdbcTemplate targetJdbcTemplate
+            @Qualifier("targetJdbcTemplate") JdbcTemplate targetJdbcTemplate,
+            @Value("${dq.datasource.source.jdbc-url}") String sourceJdbcUrl,
+            @Value("${dq.datasource.target.jdbc-url}") String targetJdbcUrl
     ) {
         this.sourceJdbcTemplate = sourceJdbcTemplate;
         this.targetJdbcTemplate = targetJdbcTemplate;
+        this.sourceJdbcUrl = normalizeJdbcUrl(sourceJdbcUrl);
+        this.targetJdbcUrl = normalizeJdbcUrl(targetJdbcUrl);
+    }
+
+    @Override
+    public String supportedType() {
+        return "MYSQL";
     }
 
     @Override
@@ -108,17 +120,37 @@ public class MysqlObservationDataAdapter implements ObservationDataAdapter {
                 WHERE batch_id = ? AND record_id = ?
                 ORDER BY log_id ASC
                 """,
-                (rs, rowNum) -> new SyncLogView(
-                        rs.getLong("log_id"),
-                        rs.getString("task_id"),
-                        rs.getString("batch_id"),
-                        rs.getString("record_id"),
-                        rs.getString("status"),
-                        rs.getString("error_code"),
-                        rs.getString("detail"),
-                        toLocalDateTime(rs.getTimestamp("logged_at"))
-                ),
+                SYNC_LOG_ROW_MAPPER,
                 batchId, recordId
+        );
+    }
+
+    @Override
+    public List<CollectLogView> findCollectLogsByBatch(String batchId) {
+        return sourceJdbcTemplate.query(
+                """
+                SELECT log_id, batch_id, record_id, station_id, source_protocol,
+                       status, error_code, detail, logged_at
+                FROM collect_log
+                WHERE batch_id = ?
+                ORDER BY log_id ASC
+                """,
+                COLLECT_LOG_ROW_MAPPER,
+                batchId
+        );
+    }
+
+    @Override
+    public List<SyncLogView> findSyncLogsByBatch(String batchId) {
+        return targetJdbcTemplate.query(
+                """
+                SELECT log_id, task_id, batch_id, record_id, status, error_code, detail, logged_at
+                FROM sync_log
+                WHERE batch_id = ?
+                ORDER BY log_id ASC
+                """,
+                SYNC_LOG_ROW_MAPPER,
+                batchId
         );
     }
 
@@ -182,9 +214,69 @@ public class MysqlObservationDataAdapter implements ObservationDataAdapter {
         return rows.stream().findFirst();
     }
 
+    @Override
+    public PingResult ping(String role, String endpoint) {
+        if (role == null || (!"SOURCE".equalsIgnoreCase(role) && !"TARGET".equalsIgnoreCase(role))) {
+            return new PingResult(false, "UNSUPPORTED_ROLE",
+                    "MYSQL adapter only supports SOURCE or TARGET role, got: " + role);
+        }
+        String normalizedEndpoint = normalizeJdbcUrl(endpoint);
+        String boundUrl = "TARGET".equalsIgnoreCase(role) ? targetJdbcUrl : sourceJdbcUrl;
+        if (!boundUrl.equalsIgnoreCase(normalizedEndpoint)) {
+            return new PingResult(false, "EXTERNAL_ENDPOINT_UNBOUND",
+                    "Configured endpoint '" + normalizedEndpoint + "' is not bound to built-in "
+                            + role.toUpperCase() + " pool ('" + boundUrl
+                            + "'). External dynamic JDBC pools are not provisioned in current prototype.");
+        }
+        try {
+            JdbcTemplate tpl = "TARGET".equalsIgnoreCase(role) ? targetJdbcTemplate : sourceJdbcTemplate;
+            Integer one = tpl.queryForObject("SELECT 1", Integer.class);
+            if (one != null && one == 1) {
+                return new PingResult(true, "CONNECTED", "Read-only connection verified via SELECT 1");
+            }
+            return new PingResult(false, "UNREACHABLE", "Unexpected SELECT 1 response: " + one);
+        } catch (Exception ex) {
+            return new PingResult(false, "UNREACHABLE",
+                    "Failed to ping " + role.toUpperCase() + " datasource: "
+                            + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+        }
+    }
+
+    private static String normalizeJdbcUrl(String url) {
+        if (url == null) {
+            return "";
+        }
+        String trimmed = url.trim();
+        int q = trimmed.indexOf('?');
+        return q >= 0 ? trimmed.substring(0, q) : trimmed;
+    }
+
     private static LocalDateTime toLocalDateTime(Timestamp ts) {
         return ts == null ? null : ts.toLocalDateTime();
     }
+
+    private static final RowMapper<CollectLogView> COLLECT_LOG_ROW_MAPPER = (rs, rowNum) -> new CollectLogView(
+            rs.getLong("log_id"),
+            rs.getString("batch_id"),
+            rs.getString("record_id"),
+            rs.getString("station_id"),
+            rs.getString("source_protocol"),
+            rs.getString("status"),
+            rs.getString("error_code"),
+            rs.getString("detail"),
+            toLocalDateTime(rs.getTimestamp("logged_at"))
+    );
+
+    private static final RowMapper<SyncLogView> SYNC_LOG_ROW_MAPPER = (rs, rowNum) -> new SyncLogView(
+            rs.getLong("log_id"),
+            rs.getString("task_id"),
+            rs.getString("batch_id"),
+            rs.getString("record_id"),
+            rs.getString("status"),
+            rs.getString("error_code"),
+            rs.getString("detail"),
+            toLocalDateTime(rs.getTimestamp("logged_at"))
+    );
 
     private static final RowMapper<RawRecordView> RAW_ROW_MAPPER = (rs, rowNum) -> new RawRecordView(
             rs.getString("record_id"),

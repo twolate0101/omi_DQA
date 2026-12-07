@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -243,13 +244,19 @@ public class DqExecutionService {
         if (requestedRuleCodes == null || requestedRuleCodes.isEmpty()) {
             return metaRepository.findEnabledRules();
         }
-        List<DqRule> resolved = new ArrayList<>();
-        for (String code : requestedRuleCodes) {
+        Set<String> uniqueCodes = new LinkedHashSet<>();
+        for (String raw : requestedRuleCodes) {
+            if (raw != null && !raw.isBlank()) {
+                uniqueCodes.add(raw.trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        Map<String, DqRule> resolved = new LinkedHashMap<>();
+        for (String code : uniqueCodes) {
             metaRepository.findRuleByCode(code)
                     .filter(DqRule::enabled)
-                    .ifPresent(resolved::add);
+                    .ifPresent(r -> resolved.putIfAbsent(r.ruleCode().toUpperCase(Locale.ROOT), r));
         }
-        return resolved;
+        return List.copyOf(resolved.values());
     }
 
     private Set<String> sampleRecordIds(LinkedHashSet<String> allIds, String sampleMode, BigDecimal sampleValue) {

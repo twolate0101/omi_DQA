@@ -10,6 +10,8 @@ import java.util.Optional;
 
 public interface ObservationDataAdapter {
 
+    String supportedType();
+
     Optional<RawRecordView> findRawRecord(String batchId, String recordId);
 
     Optional<ObservationView> findSourceRecord(String batchId, String recordId);
@@ -20,6 +22,10 @@ public interface ObservationDataAdapter {
 
     List<SyncLogView> findSyncLogs(String batchId, String recordId);
 
+    List<CollectLogView> findCollectLogsByBatch(String batchId);
+
+    List<SyncLogView> findSyncLogsByBatch(String batchId);
+
     List<RawRecordView> findRawRecordsByBatch(String batchId);
 
     List<ObservationView> findSourceRecordsByBatch(String batchId);
@@ -27,4 +33,9 @@ public interface ObservationDataAdapter {
     List<ObservationView> findTargetRecordsByBatch(String batchId);
 
     Optional<String> findLatestBatchId();
+
+    PingResult ping(String role, String endpoint);
+
+    record PingResult(boolean reachable, String status, String message) {
+    }
 }
