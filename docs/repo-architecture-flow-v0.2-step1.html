@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>北斗数据质量系统 · 仓库架构与函数数据流向图</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --card-border: #e2e8f0;
+      --foreground: #0f172a;
+      --muted-foreground: #64748b;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --chart-1: #2563eb;
+      --chart-2: #0891b2;
+      --chart-3: #7c3aed;
+      --chart-4: #d97706;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0b1120;
+        --card: #111827;
+        --border: #1f2937;
+        --card-border: #1f2937;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --primary: #3b82f6;
+        --primary-foreground: #ffffff;
+        --chart-1: #60a5fa;
+        --chart-2: #22d3ee;
+        --chart-3: #a78bfa;
+        --chart-4: #fbbf24;
+        --success: #4ade80;
+        --warning: #fbbf24;
+        --error: #f87171;
+      }
+    }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+    }
+    .flow-edge {
+      transition: stroke-opacity 0.2s ease, stroke-width 0.2s ease;
+    }
+    .flow-edge-animated {
+      stroke-dasharray: 6 5;
+      animation: dashMove 1.1s linear infinite;
+    }
+    @keyframes dashMove {
+      to {
+        stroke-dashoffset: -22;
+      }
+    }
+    .node-box {
+      cursor: pointer;
+      transition: opacity 0.2s ease, transform 0.15s ease;
+    }
+    .node-box:hover rect.node-bg {
+      stroke-width: 2.2;
+    }
+    .node-selected rect.node-bg {
+      stroke-width: 2.6;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-7xl mx-auto px-3 sm:px-5 py-4 space-y-4 min-w-0">
+
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col gap-3">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-base sm:text-lg font-semibold tracking-tight">北斗数据质量系统 · 仓库架构与数据/函数流向</h1>
+            <span class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)] text-[var(--muted-foreground)] font-mono">Step 1 基线</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            基于 <span class="font-mono text-[var(--foreground)]">data-quality-system</span> 实际源码映射：Monorepo 双模块物理隔离 · MySQL 三库逻辑隔离 · 事务拆分保证据 · 旁路只读溯源
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] font-mono">Java 21</span>
+          <span class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] font-mono">Spring Boot 4.1.3</span>
+          <span class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] font-mono">MySQL 8.4 :3307</span>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pt-2 border-t border-[var(--card-border)]" role="tablist">
+        <button data-tab="arch" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border" aria-selected="true">
+          1. 全局架构与数据流
+        </button>
+        <button data-tab="calls" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border" aria-selected="false">
+          2. 函数调用链与事务边界
+        </button>
+        <button data-tab="sandbox" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border" aria-selected="false">
+          3. 故障注入与溯源沙盘
+        </button>
+      </nav>
+    </header>
+
+    <!-- ==================== TAB 1: ARCHITECTURE & DATA FLOW ==================== -->
+    <section id="tab-arch" class="tab-panel space-y-4">
+      <!-- Flow Filter Bar -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+          <span class="text-xs text-[var(--muted-foreground)] mr-1">高亮流向：</span>
+          <button data-flow="all" class="flow-filter-btn px-2.5 py-1 rounded-md text-xs border">全部链路</button>
+          <button data-flow="collect" class="flow-filter-btn px-2.5 py-1 rounded-md text-xs border">采集入库流</button>
+          <button data-flow="sync" class="flow-filter-btn px-2.5 py-1 rounded-md text-xs border">批次同步流</button>
+          <button data-flow="trace" class="flow-filter-btn px-2.5 py-1 rounded-md text-xs border">旁路只读溯源</button>
+          <button data-flow="fault" class="flow-filter-btn px-2.5 py-1 rounded-md text-xs border">故障开关配置</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-xs text-[var(--muted-foreground)]">
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 inline-block" style="background:var(--chart-1)"></span>采集写</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 inline-block" style="background:var(--chart-2)"></span>同步读/写</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 inline-block" style="background:var(--chart-3)"></span>旁路只读</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 inline-block" style="background:var(--chart-4)"></span>故障控制</span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Interactive Architecture SVG -->
+        <div class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 overflow-x-auto">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-medium text-[var(--muted-foreground)]">点击任意组件或数据表，右侧查看源码职责、接口与红线约束</span>
+            <span class="text-xs font-mono text-[var(--muted-foreground)]">无跨模块引用 · 无跨库 JOIN</span>
+          </div>
+          <svg id="arch-svg" viewBox="0 0 880 540" class="w-full min-w-[720px] h-auto select-none">
+            <defs>
+              <marker id="arrow-c1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-1)" />
+              </marker>
+              <marker id="arrow-c2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-2)" />
+              </marker>
+              <marker id="arrow-c3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-3)" />
+              </marker>
+              <marker id="arrow-c4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-4)" />
+              </marker>
+            </defs>
+
+            <!-- Container: pipeline-simulator -->
+            <rect x="16" y="16" width="490" height="278" rx="12" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="6 4" />
+            <text x="30" y="38" font-size="13" font-weight="600" fill="var(--foreground)">pipeline-simulator (:8081) · 上游采集与同步模拟服务</text>
+            <text x="30" y="54" font-size="12" fill="var(--muted-foreground)">仅连接 dq_source_db &amp; dq_target_db（不接触 dq_meta_db）</text>
+
+            <!-- Container: dq-backend -->
+            <rect x="16" y="312" width="490" height="212" rx="12" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="6 4" />
+            <text x="30" y="334" font-size="13" font-weight="600" fill="var(--foreground)">dq-backend (:8080) · 旁路质检与溯源服务</text>
+            <text x="30" y="350" font-size="12" fill="var(--muted-foreground)">对源/目标库强制 readOnly=true · 独立单库查询后内存比对</text>
+
+            <!-- Container: MySQL 8.4 -->
+            <rect x="556" y="16" width="308" height="508" rx="12" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+            <text x="572" y="38" font-size="13" font-weight="600" fill="var(--foreground)">MySQL 8.4 (localhost:3307)</text>
+            <text x="572" y="54" font-size="12" fill="var(--muted-foreground)">三库逻辑隔离 · 业务列宽进严检</text>
+
+            <!-- EDGES -->
+            <!-- Collect Flow -->
+            <path data-flow="collect" class="flow-edge" d="M 186 112 L 222 112" stroke="var(--chart-1)" stroke-width="2" fill="none" marker-end="url(#arrow-c1)" />
+            <path data-flow="collect" class="flow-edge" d="M 326 144 L 326 168" stroke="var(--chart-1)" stroke-width="1.8" fill="none" marker-end="url(#arrow-c1)" />
+            <path data-flow="collect" class="flow-edge" d="M 432 104 L 572 104" stroke="var(--chart-1)" stroke-width="2" fill="none" marker-end="url(#arrow-c1)" />
+            <text data-flow="collect" class="flow-edge" x="456" y="97" font-size="12" fill="var(--chart-1)">Tx1/2/3 写入</text>
+
+            <!-- Fault Config Flow -->
+            <path data-flow="fault" class="flow-edge" d="M 108 148 L 108 228" stroke="var(--chart-4)" stroke-width="1.8" fill="none" marker-end="url(#arrow-c4)" />
+            <path data-flow="fault" class="flow-edge" d="M 186 248 C 215 248, 210 132, 222 132" stroke="var(--chart-4)" stroke-width="1.6" stroke-dasharray="4 3" fill="none" marker-end="url(#arrow-c4)" />
+            <path data-flow="fault" class="flow-edge" d="M 186 258 L 222 258" stroke="var(--chart-4)" stroke-width="1.6" stroke-dasharray="4 3" fill="none" marker-end="url(#arrow-c4)" />
+
+            <!-- Sync Flow -->
+            <path data-flow="sync" class="flow-edge" d="M 142 148 C 142 238, 198 238, 222 238" stroke="var(--chart-2)" stroke-width="2" fill="none" marker-end="url(#arrow-c2)" />
+            <path data-flow="sync" class="flow-edge" d="M 572 146 C 520 146, 520 236, 432 236" stroke="var(--chart-2)" stroke-width="2" fill="none" marker-end="url(#arrow-c2)" />
+            <text data-flow="sync" class="flow-edge" x="444" y="198" font-size="12" fill="var(--chart-2)">读 obs_source</text>
+            <path data-flow="sync" class="flow-edge" d="M 432 260 L 572 288" stroke="var(--chart-2)" stroke-width="2" fill="none" marker-end="url(#arrow-c2)" />
+            <text data-flow="sync" class="flow-edge" x="444" y="286" font-size="12" fill="var(--chart-2)">Upsert+写日志</text>
+
+            <!-- Trace Flow -->
+            <path data-flow="trace" class="flow-edge" d="M 186 410 L 218 410" stroke="var(--chart-3)" stroke-width="2" fill="none" marker-end="url(#arrow-c3)" />
+            <path data-flow="trace" class="flow-edge" d="M 332 410 L 362 410" stroke="var(--chart-3)" stroke-width="2" fill="none" marker-end="url(#arrow-c3)" />
+            <path data-flow="trace" class="flow-edge" d="M 488 394 C 534 394, 534 176, 572 176" stroke="var(--chart-3)" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#arrow-c3)" />
+            <path data-flow="trace" class="flow-edge" d="M 488 416 C 534 416, 534 330, 572 330" stroke="var(--chart-3)" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#arrow-c3)" />
+            <text data-flow="trace" class="flow-edge" x="498" y="366" font-size="12" fill="var(--chart-3)">只读</text>
+            <path data-flow="trace" class="flow-edge" d="M 488 442 L 572 460" stroke="var(--muted-foreground)" stroke-width="1.5" stroke-dasharray="3 3" fill="none" />
+
+            <!-- NODES: pipeline-simulator -->
+            <g class="node-box" data-node="sim-controller">
+              <rect class="node-bg" x="30" y="76" width="156" height="72" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="40" y="98" font-size="13" font-weight="600" fill="var(--foreground)">SimulatorController</text>
+              <text x="40" y="116" font-size="12" fill="var(--muted-foreground)">POST /api/sim/collect</text>
+              <text x="40" y="133" font-size="12" fill="var(--muted-foreground)">POST /sync · /faults</text>
+            </g>
+
+            <g class="node-box" data-node="collect-service">
+              <rect class="node-bg" x="222" y="76" width="210" height="68" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.5" />
+              <text x="234" y="98" font-size="13" font-weight="600" fill="var(--foreground)">CollectService</text>
+              <text x="234" y="116" font-size="12" fill="var(--muted-foreground)">collect() / processSingleLine()</text>
+              <text x="234" y="133" font-size="12" fill="var(--chart-1)">3 个独立事务保证据</text>
+            </g>
+
+            <g class="node-box" data-node="raw-parser">
+              <rect class="node-bg" x="222" y="168" width="210" height="44" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="234" y="187" font-size="13" font-weight="600" fill="var(--foreground)">RawLineParser</text>
+              <text x="234" y="203" font-size="12" fill="var(--muted-foreground)">8 列逗号报文解析 · 空值容忍</text>
+            </g>
+
+            <g class="node-box" data-node="fault-service">
+              <rect class="node-bg" x="30" y="228" width="156" height="52" rx="8" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.5" />
+              <text x="40" y="249" font-size="13" font-weight="600" fill="var(--foreground)">FaultConfigService</text>
+              <text x="40" y="267" font-size="12" fill="var(--muted-foreground)">内存态采集/同步故障开关</text>
+            </g>
+
+            <g class="node-box" data-node="sync-service">
+              <rect class="node-bg" x="222" y="226" width="210" height="56" rx="8" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+              <text x="234" y="248" font-size="13" font-weight="600" fill="var(--foreground)">SyncService</text>
+              <text x="234" y="266" font-size="12" fill="var(--muted-foreground)">syncBatch() · 过滤/篡改/Upsert</text>
+            </g>
+
+            <!-- NODES: dq-backend -->
+            <g class="node-box" data-node="trace-controller">
+              <rect class="node-bg" x="30" y="376" width="156" height="68" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="40" y="398" font-size="13" font-weight="600" fill="var(--foreground)">TraceController</text>
+              <text x="40" y="416" font-size="12" fill="var(--muted-foreground)">GET /api/trace/batches/</text>
+              <text x="40" y="433" font-size="12" fill="var(--muted-foreground)">{batchId}/records/{id}</text>
+            </g>
+
+            <g class="node-box" data-node="trace-service">
+              <rect class="node-bg" x="218" y="376" width="114" height="68" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.5" />
+              <text x="228" y="398" font-size="13" font-weight="600" fill="var(--foreground)">TraceService</text>
+              <text x="228" y="416" font-size="12" fill="var(--muted-foreground)">拼装证据链</text>
+              <text x="228" y="433" font-size="12" fill="var(--chart-3)">buildDiffSummary</text>
+            </g>
+
+            <g class="node-box" data-node="mysql-adapter">
+              <rect class="node-bg" x="362" y="366" width="126" height="90" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.5" />
+              <text x="372" y="388" font-size="12" font-weight="600" fill="var(--foreground)">ObservationData</text>
+              <text x="372" y="403" font-size="12" font-weight="600" fill="var(--foreground)">Adapter (MySQL)</text>
+              <text x="372" y="422" font-size="12" fill="var(--muted-foreground)">5 次单库查询</text>
+              <text x="372" y="440" font-size="12" fill="var(--chart-3)">严禁跨库 JOIN</text>
+            </g>
+
+            <g class="node-box" data-node="dq-ds-config">
+              <rect class="node-bg" x="30" y="466" width="458" height="44" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.2" />
+              <text x="42" y="485" font-size="12" font-weight="600" fill="var(--foreground)">DqDataSourceConfig（三数据源物理隔离）</text>
+              <text x="42" y="502" font-size="12" fill="var(--muted-foreground)">metaDataSource(@Primary) · sourceDataSource(readOnly=true) · targetDataSource(readOnly=true)</text>
+            </g>
+
+            <!-- NODES: MySQL 3 Databases -->
+            <g class="node-box" data-node="db-source">
+              <rect class="node-bg" x="572" y="72" width="276" height="142" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.5" />
+              <text x="586" y="94" font-size="13" font-weight="600" fill="var(--foreground)">dq_source_db · 原文与源端库</text>
+              <rect x="586" y="106" width="248" height="28" rx="5" fill="var(--background)" stroke="var(--border)" />
+              <text x="596" y="124" font-size="12" fill="var(--foreground)">raw_record (原文留痕 · Tx1)</text>
+              <rect x="586" y="140" width="248" height="28" rx="5" fill="var(--background)" stroke="var(--border)" />
+              <text x="596" y="158" font-size="12" fill="var(--foreground)">obs_source (源端观测 · Tx2)</text>
+              <rect x="586" y="174" width="248" height="28" rx="5" fill="var(--background)" stroke="var(--border)" />
+              <text x="596" y="192" font-size="12" fill="var(--foreground)">collect_log (采集日志 · Tx3)</text>
+            </g>
+
+            <g class="node-box" data-node="db-target">
+              <rect class="node-bg" x="572" y="236" width="276" height="114" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+              <text x="586" y="258" font-size="13" font-weight="600" fill="var(--foreground)">dq_target_db · 目标业务库</text>
+              <rect x="586" y="270" width="248" height="30" rx="5" fill="var(--background)" stroke="var(--border)" />
+              <text x="596" y="289" font-size="12" fill="var(--foreground)">obs_target (同步目标 · Upsert)</text>
+              <rect x="586" y="308" width="248" height="30" rx="5" fill="var(--background)" stroke="var(--border)" />
+              <text x="596" y="327" font-size="12" fill="var(--foreground)">sync_log (同步日志 · 独立事务)</text>
+            </g>
+
+            <g class="node-box" data-node="db-meta">
+              <rect class="node-bg" x="572" y="376" width="276" height="132" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="5 3" />
+              <text x="586" y="398" font-size="13" font-weight="600" fill="var(--foreground)">dq_meta_db · 质检元数据库</text>
+              <text x="586" y="420" font-size="12" fill="var(--muted-foreground)">状态：Step 1 已完成建库与授权</text>
+              <text x="586" y="440" font-size="12" fill="var(--muted-foreground)">接入方：仅 dq-backend (@Primary)</text>
+              <text x="586" y="462" font-size="12" fill="var(--muted-foreground)">Step 2+ 规划：质检规则、任务、</text>
+              <text x="586" y="480" font-size="12" fill="var(--muted-foreground)">异常工单与根因分析结果表</text>
+            </g>
+          </svg>
+        </div>
+
+        <!-- Inspector Panel -->
+        <aside id="node-inspector" class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <!-- Populated dynamically by JS -->
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: FUNCTION CALL FLOW & TRANSACTIONS ==================== -->
+    <section id="tab-calls" class="tab-panel hidden space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+          <span class="text-xs text-[var(--muted-foreground)] mr-1">选择核心链路：</span>
+          <button data-chain="collect" class="chain-btn px-3 py-1.5 rounded-lg text-xs font-medium border">A. 采集入库 (CollectService)</button>
+          <button data-chain="sync" class="chain-btn px-3 py-1.5 rounded-lg text-xs font-medium border">B. 批次同步 (SyncService)</button>
+          <button data-chain="trace" class="chain-btn px-3 py-1.5 rounded-lg text-xs font-medium border">C. 旁路溯源 (TraceService)</button>
+        </div>
+        <span id="chain-endpoint" class="text-xs font-mono px-2.5 py-1 rounded-md bg-[var(--background)] border border-[var(--border)]"></span>
+      </div>
+
+      <div id="chain-summary" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-xs text-[var(--muted-foreground)]"></div>
+
+      <div id="chain-steps" class="space-y-3">
+        <!-- Rendered dynamically by JS -->
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: INTERACTIVE FAULT & TRACE SANDBOX ==================== -->
+    <section id="tab-sandbox" class="tab-panel hidden space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Controls -->
+        <div class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+          <div class="space-y-1">
+            <h2 class="text-sm font-semibold">交互式推演沙盘（模拟单条观测记录全链路）</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              选择输入报文并拨动 <span class="font-mono">FaultConfig</span> 开关，先在脑中预测三张源表、两张目标表及 <span class="font-mono">DiffSummary</span> 的结果，再点击推演验证。
+            </p>
+          </div>
+
+          <!-- Sample Input Selector -->
+          <div class="space-y-1.5">
+            <label class="text-xs font-medium block">1. 选择上游原始报文（rawLine）</label>
+            <select id="sb-sample" class="w-full text-xs font-mono bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-2 text-[var(--foreground)]">
+              <option value="normal">正常 8 列：BJ01,2026-12-04T10:00:00,C01,B1I,21543210.123,44.50,52.30,1.250</option>
+              <option value="nullable">含空业务字段（宽进严检）：BJ01,2026-12-04 10:05:00,C02,B2a,,38.20,,0.800</option>
+              <option value="malformed">格式错误（仅 5 列）：BJ01,2026-12-04T10:10:00,C03,B1I,BROKEN</option>
+            </select>
+          </div>
+
+          <!-- Collect Faults -->
+          <div class="space-y-2 pt-2 border-t border-[var(--card-border)]">
+            <div class="text-xs font-medium" style="color:var(--chart-1)">2. 采集环节故障开关（FaultConfig.collect）</div>
+            <label class="flex items-center gap-2 text-xs cursor-pointer">
+              <input id="sb-fail-parse" type="checkbox" class="accent-[var(--primary)]" />
+              <span class="font-mono">failParse = true</span>
+              <span class="text-[var(--muted-foreground)]">（强制抛出 RawLineParseException）</span>
+            </label>
+            <label class="flex items-center gap-2 text-xs cursor-pointer">
+              <input id="sb-fail-source" type="checkbox" class="accent-[var(--primary)]" />
+              <span class="font-mono">failSourceWrite = true</span>
+              <span class="text-[var(--muted-foreground)]">（阻断写入 obs_source）</span>
+            </label>
+          </div>
+
+          <!-- Sync Faults -->
+          <div class="space-y-2 pt-2 border-t border-[var(--card-border)]">
+            <div class="text-xs font-medium" style="color:var(--chart-2)">3. 同步环节故障开关（FaultConfig.sync）</div>
+            <label class="flex items-center gap-2 text-xs cursor-pointer">
+              <input id="sb-target-conn" type="checkbox" class="accent-[var(--primary)]" />
+              <span class="font-mono">targetConnectionFailure = true</span>
+              <span class="text-[var(--muted-foreground)]">（目标库断连）</span>
+            </label>
+            <label class="flex items-center gap-2 text-xs cursor-pointer">
+              <input id="sb-filter-drop" type="checkbox" class="accent-[var(--primary)]" />
+              <span class="font-mono">filterDropStationIds = ["BJ01"]</span>
+              <span class="text-[var(--muted-foreground)]">（规则过滤丢弃）</span>
+            </label>
+            <label class="flex items-center gap-2 text-xs cursor-pointer">
+              <input id="sb-nullify-time" type="checkbox" class="accent-[var(--primary)]" />
+              <span class="font-mono">nullifyObservationTime = true</span>
+              <span class="text-[var(--muted-foreground)]">（同步时置空观测时间）</span>
+            </label>
+          </div>
+
+          <div class="flex items-center gap-2 pt-2">
+            <button id="sb-run" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition-opacity">
+              运行全链路推演
+            </button>
+            <button id="sb-reset" class="px-3 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:opacity-80 transition-opacity">
+              重置开关
+            </button>
+          </div>
+        </div>
+
+        <!-- Simulation Output -->
+        <div class="lg:col-span-7 space-y-4">
+          <!-- Execution Path -->
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-semibold">函数执行轨迹与事务落盘结果</h3>
+              <span id="sb-verdict-badge" class="text-xs font-mono px-2 py-0.5 rounded-full border"></span>
+            </div>
+            <div id="sb-trace-steps" class="space-y-2 text-xs"></div>
+          </div>
+
+          <!-- DB State Grid -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2">
+              <div class="text-xs font-semibold" style="color:var(--chart-1)">dq_source_db 留痕状态</div>
+              <div id="sb-source-db" class="space-y-1.5 text-xs font-mono"></div>
+            </div>
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2">
+              <div class="text-xs font-semibold" style="color:var(--chart-2)">dq_target_db 落库状态</div>
+              <div id="sb-target-db" class="space-y-1.5 text-xs font-mono"></div>
+            </div>
+          </div>
+
+          <!-- Trace API DiffSummary -->
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold" style="color:var(--chart-3)">GET /api/trace/... 返回的 DiffSummary</span>
+              <span class="text-xs font-mono text-[var(--muted-foreground)]">TraceService.buildDiffSummary()</span>
+            </div>
+            <pre id="sb-diff-json" class="text-xs font-mono bg-[var(--background)] border border-[var(--border)] rounded-lg p-3 overflow-x-auto m-0"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    // ==================== DATA DEFINITIONS (100% mapped from codebase) ====================
+    const NODE_DETAILS = {
+      'sim-controller': {
+        title: 'SimulatorController',
+        module: 'pipeline-simulator (:8081)',
+        path: 'pipeline-simulator/src/main/java/com/liyuanqing/simulator/controller/SimulatorController.java',
+        role: '上游模拟服务的 HTTP 入口层，暴露采集、同步触发和故障开关管理接口。',
+        methods: [
+          'POST /api/sim/collect -> collectService.collect(request)',
+          'POST /api/sim/sync/{batchId} -> syncService.syncBatch(batchId)',
+          'GET /api/sim/faults -> faultConfigService.getConfig()',
+          'PUT /api/sim/faults -> faultConfigService.updateConfig(config)',
+          'POST /api/sim/faults/reset -> faultConfigService.reset()'
+        ],
+        rules: '故障开关通过独立 /faults 接口配置，不污染采集请求体（遵循故障注入解耦红线）。'
+      },
+      'collect-service': {
+        title: 'CollectService',
+        module: 'pipeline-simulator (:8081)',
+        path: 'pipeline-simulator/src/main/java/com/liyuanqing/simulator/service/CollectService.java',
+        role: '逐行处理北斗原始观测报文，执行「原文留痕 -> 解析 -> 写入源端 -> 记录采集日志」流程。',
+        methods: [
+          'collect(CollectRequest): 生成/复用 batchId，循环调用 processSingleLine()',
+          'processSingleLine(...): 拆分为 3 个独立 sourceTransactionTemplate 事务',
+          'insertObsSource(ObservationRecord): 写入 dq_source_db.obs_source',
+          'writeCollectLog(...): 独立事务写入 dq_source_db.collect_log'
+        ],
+        rules: '事务拆分保证据：Tx1 写入 raw_record 独立提交；即使后续解析或写 obs_source 失败，原文与 FAILED 日志仍完整保留。'
+      },
+      'raw-parser': {
+        title: 'RawLineParser',
+        module: 'pipeline-simulator (:8081)',
+        path: 'pipeline-simulator/src/main/java/com/liyuanqing/simulator/service/RawLineParser.java',
+        role: '解析 8 列逗号分隔的北斗观测报文，支持 ISO 与空格格式时间及空字段容忍。',
+        methods: [
+          'parse(recordId, batchId, rawLine): 校验 8 列并转换为 ObservationRecord',
+          'extractStationHint(rawLine): 在解析前提取第 1 列站号，供故障匹配与失败日志记录',
+          'parseDateTime() / parseDecimal(): 空白字段转 null（宽进），格式非法抛 RawLineParseException'
+        ],
+        rules: '宽进严检：解析器不做业务值域或非空硬拒绝，空业务列允许写入 NULL，交由下游质检引擎判定。'
+      },
+      'fault-service': {
+        title: 'FaultConfigService & FaultConfig',
+        module: 'pipeline-simulator (:8081)',
+        path: 'pipeline-simulator/src/main/java/com/liyuanqing/simulator/service/FaultConfigService.java',
+        role: '内存态保存按环节隔离的故障开关（CollectFaults / SyncFaults），支持动态更新与一键重置。',
+        methods: [
+          'CollectFaults: failParse, failSourceWrite, targetStationIds',
+          'SyncFaults: targetConnectionFailure, filterDropStationIds, filterDropSignalCodes, nullifyObservationTime, syncDelayMs'
+        ],
+        rules: '故障注入与业务数据完全解耦：采集和同步各读各的故障段，互不侵入业务表字段。'
+      },
+      'sync-service': {
+        title: 'SyncService',
+        module: 'pipeline-simulator (:8081)',
+        path: 'pipeline-simulator/src/main/java/com/liyuanqing/simulator/service/SyncService.java',
+        role: '按 batchId 从 dq_source_db.obs_source 批量读取记录，应用同步故障/过滤/转换后幂等写入 dq_target_db.obs_target。',
+        methods: [
+          'syncBatch(batchId): 生成 taskId，依次执行延迟、读源、故障判定、Upsert 与日志',
+          'readSourceBatch(batchId): 使用 sourceJdbcTemplate 按 batch_id 查询 obs_source',
+          'isFilteredOut(rec, faults): 按站点/频点列表判定 FILTERED',
+          'upsertObsTarget(rec): INSERT ... ON DUPLICATE KEY UPDATE 幂等落库',
+          'writeSyncLog(...): 独立 targetTransactionTemplate 事务写入 sync_log'
+        ],
+        rules: '同步写目标表与写 sync_log 分属独立事务，确保连接失败/过滤丢弃/写入报错均有可追溯日志。'
+      },
+      'trace-controller': {
+        title: 'TraceController',
+        module: 'dq-backend (:8080)',
+        path: 'dq-backend/src/main/java/com/liyuanqing/dq/controller/TraceController.java',
+        role: '旁路质检后端的溯源 API 入口，按 (batchId, recordId) 返回单条记录的全链路证据视图。',
+        methods: [
+          'GET /api/trace/batches/{batchId}/records/{recordId} -> traceService.traceRecord(batchId, recordId)'
+        ],
+        rules: 'dq-backend 与 pipeline-simulator 物理隔离，仅通过数据库契约只读观测上游落盘数据。'
+      },
+      'trace-service': {
+        title: 'TraceService',
+        module: 'dq-backend (:8080)',
+        path: 'dq-backend/src/main/java/com/liyuanqing/dq/service/TraceService.java',
+        role: '编排 5 次独立只读查询组装 RecordTraceResponse，并在 Java 内存中完成源端/目标端字段级差异比对。',
+        methods: [
+          'traceRecord(batchId, recordId): 分别查询 raw、source、target、collectLogs、syncLogs',
+          'buildDiffSummary(raw, source, target): 汇总三层存在性并比对 8 个业务字段',
+          'decimalEquals(a, b): 使用 BigDecimal.compareTo() 避免 44.5 与 44.50 精度误判'
+        ],
+        rules: '不在 SQL 层做跨库 JOIN，跨层关联与字段差异计算全部在服务层内存完成。'
+      },
+      'mysql-adapter': {
+        title: 'MysqlObservationDataAdapter',
+        module: 'dq-backend (:8080)',
+        path: 'dq-backend/src/main/java/com/liyuanqing/dq/adapter/MysqlObservationDataAdapter.java',
+        role: '实现 ObservationDataAdapter 接口，封装面向 dq_source_db 和 dq_target_db 的只读 SQL 查询。',
+        methods: [
+          'sourceJdbcTemplate: findRawRecord, findSourceRecord, findCollectLogs, findRawRecordsByBatch, findSourceRecordsByBatch',
+          'targetJdbcTemplate: findTargetRecord, findSyncLogs, findTargetRecordsByBatch'
+        ],
+        rules: '通过接口抽象隔离底层存储；两条 JdbcTemplate 均绑定 readOnly=true 的 HikariDataSource。'
+      },
+      'dq-ds-config': {
+        title: 'DqDataSourceConfig',
+        module: 'dq-backend (:8080)',
+        path: 'dq-backend/src/main/java/com/liyuanqing/dq/config/DqDataSourceConfig.java',
+        role: '在代码层落实三库逻辑隔离：meta 为 @Primary 可读写主库，source 与 target 显式 setReadOnly(true)。',
+        methods: [
+          'metaDataSource / metaJdbcTemplate / metaTransactionTemplate (@Primary)',
+          'sourceDataSource (readOnly=true) / sourceJdbcTemplate',
+          'targetDataSource (readOnly=true) / targetJdbcTemplate'
+        ],
+        rules: '防止质检后端误写上游业务库，物理上阻断跨库单事务与跨库 JOIN。'
+      },
+      'db-source': {
+        title: 'dq_source_db（原文与源端库）',
+        module: 'MySQL 8.4 · localhost:3307',
+        path: 'infra/mysql/init.sql (L10-L48)',
+        role: '保存原始接收报文、源端解析观测表和采集过程日志。',
+        methods: [
+          'raw_record: record_id(PK), batch_id, source_protocol, raw_line, received_at',
+          'obs_source: record_id(PK), batch_id, 8个可空业务列(station_id..timing_error_ns), ingested_at',
+          'collect_log: log_id(PK), batch_id, record_id, station_id, status, error_code, detail, logged_at'
+        ],
+        rules: '宽进严检：obs_source 仅保留 record_id/batch_id/ingested_at 底线约束，8 个业务列全部允许 NULL 且无业务 UNIQUE/值域约束。'
+      },
+      'db-target': {
+        title: 'dq_target_db（目标业务库）',
+        module: 'MySQL 8.4 · localhost:3307',
+        path: 'infra/mysql/init.sql (L50-L79)',
+        role: '保存同步后的目标观测表及同步过程日志（独立于 dq_meta_db，避免 simulator 访问元数据库）。',
+        methods: [
+          'obs_target: 与 obs_source 同构，record_id(PK) 支持 ON DUPLICATE KEY UPDATE 幂等重跑',
+          'sync_log: log_id(PK), task_id, batch_id, record_id, status(SUCCESS/TRANSFORMED/FILTERED/FAILED), error_code, detail'
+        ],
+        rules: 'sync_log 归属目标端库而非元数据库，守住「simulator 不连接 dq_meta_db」边界。'
+      },
+      'db-meta': {
+        title: 'dq_meta_db（质检元数据库）',
+        module: 'MySQL 8.4 · localhost:3307',
+        path: 'infra/mysql/init.sql (L3, L7)',
+        role: '质检系统自有元数据与分析结果库（Step 1 已建库授权并接入 dq-backend 主数据源，业务表将在 Step 2+ 按需建表）。',
+        methods: [
+          'Step 1 已完成：建库、授权 data_quality 账号、配置为 dq-backend @Primary 数据源',
+          'Step 2+ 计划：质检规则表、批次质检任务表、异常明细与根因溯源结果表'
+        ],
+        rules: '仅 dq-backend 可读写，pipeline-simulator 对其完全不可见。'
+      }
+    };
+
+    const CALL_CHAINS = {
+      collect: {
+        endpoint: 'POST http://localhost:8081/api/sim/collect',
+        summary: '采集链路把单条报文的处理拆分为 3 个独立的 sourceTransactionTemplate 事务。核心目的：任何解析异常或源端写库失败，都不会回滚已经落盘的 raw_record，并且一定会落盘一条 FAILED 的 collect_log，为后续溯源保留完整现场。',
+        steps: [
+          {
+            step: 'Step 1',
+            fn: 'SimulatorController.collect(CollectRequest)',
+            badge: 'HTTP 入口',
+            color: 'var(--muted-foreground)',
+            io: '输入: { batchId?, sourceProtocol?, rawLines[] } -> 输出: CollectResponse',
+            desc: '接收原始报文批次请求，直接委托给 CollectService.collect()。'
+          },
+          {
+            step: 'Step 2',
+            fn: 'CollectService.collect() -> processSingleLine()',
+            badge: '循环编排',
+            color: 'var(--chart-1)',
+            io: '为每行生成 UUID recordId，调用 RawLineParser.extractStationHint() 预提取站号',
+            desc: '读取 FaultConfigService.getConfig().collect() 快照，逐行执行单条记录状态机，汇总 succeeded / failed 计数。'
+          },
+          {
+            step: 'Step 3',
+            fn: 'sourceTransactionTemplate -> INSERT INTO raw_record',
+            badge: 'Tx 1 · 独立提交',
+            color: 'var(--chart-1)',
+            io: '写入 dq_source_db.raw_record (record_id, batch_id, source_protocol, raw_line)',
+            desc: '【红线保障】在任何解析或故障检查之前先独立提交原文留痕，确保即使报文残缺或注入解析失败，原文证据永不回滚。'
+          },
+          {
+            step: 'Step 4',
+            fn: 'RawLineParser.parse(recordId, batchId, safeRawLine)',
+            badge: '内存解析 + 故障点',
+            color: 'var(--chart-4)',
+            io: '成功 -> ObservationRecord | 失败/注入 failParse -> 写 collect_log(PARSE_ERROR) 并早退',
+            desc: '校验 8 列逗号分隔结构，支持 ISO 与空格日期格式，空白字段转 null。命中 failParse 开关或格式错误时抛 RawLineParseException，立即写 FAILED 日志返回。'
+          },
+          {
+            step: 'Step 5',
+            fn: 'sourceTransactionTemplate -> insertObsSource(parsed)',
+            badge: 'Tx 2 · 独立提交',
+            color: 'var(--chart-1)',
+            io: '写入 dq_source_db.obs_source | 命中 failSourceWrite 或 SQL 异常 -> 写 collect_log(SOURCE_WRITE_ERROR)',
+            desc: '将解析后的观测记录写入源端宽表。若命中注入的源端写失败或数据库异常，仅回滚 Tx2，不影响 Tx1 的 raw_record。'
+          },
+          {
+            step: 'Step 6',
+            fn: 'writeCollectLog(..., status="SUCCESS")',
+            badge: 'Tx 3 · 独立提交',
+            color: 'var(--chart-1)',
+            io: '写入 dq_source_db.collect_log',
+            desc: '独立事务追加采集成功日志，返回 CollectRecordResult(recordId, "SUCCESS", null, detail)。'
+          }
+        ]
+      },
+      sync: {
+        endpoint: 'POST http://localhost:8081/api/sim/sync/{batchId}',
+        summary: '同步链路跨两个独立数据源（读 dq_source_db，写 dq_target_db），不开启分布式事务，而是按单条记录依次判定「目标断连 -> 规则过滤 -> 时间篡改 -> 幂等 Upsert -> 独立日志事务」，模拟真实数据同步管道的常见失真场景。',
+        steps: [
+          {
+            step: 'Step 1',
+            fn: 'SimulatorController.sync(batchId) -> SyncService.syncBatch(batchId)',
+            badge: 'HTTP 入口',
+            color: 'var(--muted-foreground)',
+            io: '生成 UUID taskId，读取 FaultConfig.sync()；若 syncDelayMs > 0 则 sleepQuietly()',
+            desc: '每次同步触发分配唯一 taskId，用于区分同一批次的多次重跑同步日志。'
+          },
+          {
+            step: 'Step 2',
+            fn: 'SyncService.readSourceBatch(batchId)',
+            badge: 'READ · sourceJdbcTemplate',
+            color: 'var(--chart-2)',
+            io: 'SELECT ... FROM dq_source_db.obs_source WHERE batch_id = ? ORDER BY ingested_at, record_id',
+            desc: '仅拉取该批次在源端成功入库的观测记录（采集失败未进 obs_source 的记录天然不会进入同步）。'
+          },
+          {
+            step: 'Step 3',
+            fn: '故障与过滤判定：targetConnectionFailure / isFilteredOut()',
+            badge: '分支拦截 · 写日志',
+            color: 'var(--chart-4)',
+            io: '断连 -> sync_log(FAILED, TARGET_CONN_FAILED) | 命中站号/频点过滤 -> sync_log(FILTERED, FILTER_RULE_DROPPED)',
+            desc: '两条拦截分支均跳过 obs_target 写入，并在独立事务中写入对应错误码的 sync_log，然后 continue 下一条。'
+          },
+          {
+            step: 'Step 4',
+            fn: '字段转换：faults.nullifyObservationTime()',
+            badge: '数据失真注入',
+            color: 'var(--chart-4)',
+            io: '若开启且原 observationTime 非空 -> 构造 observationTime=null 的新 ObservationRecord',
+            desc: '模拟同步链路中的时间格式转换丢失，使源端与目标端在 observation_time 列产生可被溯源接口捕获的差异。'
+          },
+          {
+            step: 'Step 5',
+            fn: 'targetTransactionTemplate -> upsertObsTarget(toWrite)',
+            badge: 'Tx 写 · targetJdbcTemplate',
+            color: 'var(--chart-2)',
+            io: 'INSERT INTO dq_target_db.obs_target (...) ON DUPLICATE KEY UPDATE ...',
+            desc: '基于 record_id 主键实现幂等同步，允许同一 batchId 多次触发同步覆盖更新；若失败则写 TARGET_WRITE_ERROR 日志。'
+          },
+          {
+            step: 'Step 6',
+            fn: 'writeSyncLog(taskId, batchId, recordId, status, errorCode, detail)',
+            badge: 'Tx 日志 · 独立提交',
+            color: 'var(--chart-2)',
+            io: '发生时间置空 -> status=TRANSFORMED (TIME_TRANSFORM_NULLIFIED) | 正常 -> status=SUCCESS',
+            desc: '独立提交同步日志，最终汇总返回 SyncResponse(taskId, batchId, sourceCount, synced, transformed, filtered, failed)。'
+          }
+        ]
+      },
+      trace: {
+        endpoint: 'GET http://localhost:8080/api/trace/batches/{batchId}/records/{recordId}',
+        summary: '旁路溯源链路严格践行「逻辑分库、严禁跨库 JOIN、源/目标库只读」红线：由 MysqlObservationDataAdapter 发起 5 次单库单表只读查询，再由 TraceService 在内存中完成存在性判定与 8 字段差异比对。',
+        steps: [
+          {
+            step: 'Step 1',
+            fn: 'TraceController.traceRecord(batchId, recordId)',
+            badge: 'HTTP 入口',
+            color: 'var(--muted-foreground)',
+            io: '路径参数 batchId, recordId -> 委托 TraceService.traceRecord()',
+            desc: '运行在独立进程 dq-backend (:8080)，与上游 pipeline-simulator 零代码耦合。'
+          },
+          {
+            step: 'Step 2',
+            fn: 'adapter.findRawRecord / findSourceRecord / findCollectLogs',
+            badge: '3 次只读 · sourceJdbcTemplate',
+            color: 'var(--chart-3)',
+            io: '分别查询 dq_source_db 的 raw_record、obs_source、collect_log (readOnly=true)',
+            desc: '全部按 (batch_id, record_id) 单表查询，收集原文、源端解析值和采集日志列表。'
+          },
+          {
+            step: 'Step 3',
+            fn: 'adapter.findTargetRecord / findSyncLogs',
+            badge: '2 次只读 · targetJdbcTemplate',
+            color: 'var(--chart-3)',
+            io: '分别查询 dq_target_db 的 obs_target、sync_log (readOnly=true)',
+            desc: '独立连接目标库只读查询，彻底杜绝跨库 SQL JOIN。'
+          },
+          {
+            step: 'Step 4',
+            fn: 'TraceService.buildDiffSummary(raw, source, target)',
+            badge: '内存字段比对',
+            color: 'var(--chart-3)',
+            io: '输出 DiffSummary(existsInRaw, existsInSource, existsInTarget, changedFields[])',
+            desc: '当 source 与 target 均非空时逐一比对 8 个业务列；数值列通过 decimalEquals (BigDecimal.compareTo == 0) 消除小数尾零误报。'
+          },
+          {
+            step: 'Step 5',
+            fn: '返回 RecordTraceResponse',
+            badge: '证据链 JSON',
+            color: 'var(--chart-3)',
+            io: '{ batchId, recordId, rawRecord, sourceRecord, targetRecord, collectLogs, syncLogs, diffSummary }',
+            desc: '调用方一眼即可定位记录停在哪一层、被什么错误码拦截、以及同步前后哪些字段被篡改。'
+          }
+        ]
+      }
+    };
+
+    // ==================== TAB SWITCHING ====================
+    const tabBtns = document.querySelectorAll('.tab-btn');
+    const tabPanels = document.querySelectorAll('.tab-panel');
+
+    function setActiveTab(tabId) {
+      tabBtns.forEach(btn => {
+        const active = btn.dataset.tab === tabId;
+        btn.setAttribute('aria-selected', String(active));
+        btn.className = active
+          ? 'tab-btn px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'
+          : 'tab-btn px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:opacity-80';
+      });
+      tabPanels.forEach(panel => {
+        panel.classList.toggle('hidden', panel.id !== `tab-${tabId}`);
+      });
+    }
+
+    tabBtns.forEach(btn => btn.addEventListener('click', () => setActiveTab(btn.dataset.tab)));
+    setActiveTab('arch');
+
+    // ==================== TAB 1: ARCHITECTURE INSPECTOR & FILTER ====================
+    const inspectorEl = document.getElementById('node-inspector');
+    const nodeBoxes = document.querySelectorAll('.node-box');
+    const flowEdges = document.querySelectorAll('.flow-edge');
+    const flowFilterBtns = document.querySelectorAll('.flow-filter-btn');
+
+    function renderInspector(nodeId) {
+      const info = NODE_DETAILS[nodeId];
+      if (!info) return;
+      nodeBoxes.forEach(g => g.classList.toggle('node-selected', g.dataset.node === nodeId));
+
+      inspectorEl.innerHTML = `
+        <div class="flex items-start justify-between gap-2 pb-2.5 border-b border-[var(--card-border)]">
+          <div class="min-w-0">
+            <h2 class="text-sm font-semibold break-words">${info.title}</h2>
+            <div class="text-xs text-[var(--muted-foreground)] font-mono mt-0.5">${info.module}</div>
+          </div>
+          <span class="text-xs px-2 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] shrink-0">源码节点</span>
+        </div>
+        <div class="space-y-1">
+          <div class="text-xs font-medium text-[var(--muted-foreground)]">文件位置</div>
+          <div class="text-xs font-mono bg-[var(--background)] border border-[var(--border)] rounded-md px-2.5 py-1.5 break-all">${info.path}</div>
+        </div>
+        <div class="space-y-1">
+          <div class="text-xs font-medium text-[var(--muted-foreground)]">核心职责</div>
+          <p class="text-xs leading-relaxed m-0">${info.role}</p>
+        </div>
+        <div class="space-y-1.5">
+          <div class="text-xs font-medium text-[var(--muted-foreground)]">关键方法 / 表结构</div>
+          <ul class="space-y-1 m-0 pl-0 list-none">
+            ${info.methods.map(m => `<li class="text-xs font-mono bg-[var(--background)] border border-[var(--border)] rounded-md px-2.5 py-1.5 break-words">${m}</li>`).join('')}
+          </ul>
+        </div>
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] space-y-1">
+          <div class="text-xs font-semibold" style="color:var(--chart-3)">架构红线与设计取舍</div>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed m-0">${info.rules}</p>
+        </div>
+      `;
+    }
+
+    nodeBoxes.forEach(g => g.addEventListener('click', () => renderInspector(g.dataset.node)));
+    renderInspector('collect-service');
+
+    function setFlowFilter(flow) {
+      flowFilterBtns.forEach(btn => {
+        const active = btn.dataset.flow === flow;
+        btn.className = active
+          ? 'flow-filter-btn px-2.5 py-1 rounded-md text-xs border bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'
+          : 'flow-filter-btn px-2.5 py-1 rounded-md text-xs border bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:opacity-80';
+      });
+      flowEdges.forEach(el => {
+        const matches = flow === 'all' || el.dataset.flow === flow;
+        el.style.opacity = matches ? '1' : '0.15';
+        if (el.tagName.toLowerCase() === 'path') {
+          el.classList.toggle('flow-edge-animated', flow !== 'all' && matches);
+        }
+      });
+    }
+
+    flowFilterBtns.forEach(btn => btn.addEventListener('click', () => setFlowFilter(btn.dataset.flow)));
+    setFlowFilter('all');
+
+    // ==================== TAB 2: CALL CHAINS ====================
+    const chainBtns = document.querySelectorAll('.chain-btn');
+    const chainEndpointEl = document.getElementById('chain-endpoint');
+    const chainSummaryEl = document.getElementById('chain-summary');
+    const chainStepsEl = document.getElementById('chain-steps');
+
+    function renderChain(chainKey) {
+      const chain = CALL_CHAINS[chainKey];
+      if (!chain) return;
+
+      chainBtns.forEach(btn => {
+        const active = btn.dataset.chain === chainKey;
+        btn.className = active
+          ? 'chain-btn px-3 py-1.5 rounded-lg text-xs font-medium border bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'
+          : 'chain-btn px-3 py-1.5 rounded-lg text-xs font-medium border bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:opacity-80';
+      });
+
+      chainEndpointEl.textContent = chain.endpoint;
+      chainSummaryEl.textContent = chain.summary;
+
+      chainStepsEl.innerHTML = chain.steps.map((s, idx) => `
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
+              <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">${s.step}</span>
+              <span class="text-xs sm:text-sm font-semibold font-mono break-all">${s.fn}</span>
+            </div>
+            <span class="text-xs font-medium px-2 py-0.5 rounded-full border" style="color:${s.color}; border-color:${s.color}">${s.badge}</span>
+          </div>
+          <div class="text-xs font-mono bg-[var(--background)] border border-[var(--border)] rounded-md px-2.5 py-1.5 text-[var(--muted-foreground)] break-words">
+            ${s.io}
+          </div>
+          <p class="text-xs text-[var(--foreground)] leading-relaxed m-0">${s.desc}</p>
+        </div>
+        ${idx < chain.steps.length - 1 ? '<div class="flex justify-center text-xs text-[var(--muted-foreground)]">↓</div>' : ''}
+      `).join('');
+    }
+
+    chainBtns.forEach(btn => btn.addEventListener('click', () => renderChain(btn.dataset.chain)));
+    renderChain('collect');
+
+    // ==================== TAB 3: INTERACTIVE SANDBOX ====================
+    const SAMPLES = {
+      normal: {
+        rawLine: 'BJ01,2026-12-04T10:00:00,C01,B1I,21543210.123,44.50,52.30,1.250',
+        valid: true,
+        stationId: 'BJ01',
+        observationTime: '2026-12-04T10:00:00',
+        satelliteId: 'C01',
+        signalCode: 'B1I',
+        note: '标准 8 列北斗观测报文'
+      },
+      nullable: {
+        rawLine: 'BJ01,2026-12-04 10:05:00,C02,B2a,,38.20,,0.800',
+        valid: true,
+        stationId: 'BJ01',
+        observationTime: '2026-12-04T10:05:00',
+        satelliteId: 'C02',
+        signalCode: 'B2a',
+        note: 'pseudorange_m 与 elevation_deg 为空，宽进严检允许写入 NULL'
+      },
+      malformed: {
+        rawLine: 'BJ01,2026-12-04T10:10:00,C03,B1I,BROKEN',
+        valid: false,
+        stationId: 'BJ01',
+        observationTime: null,
+        satelliteId: null,
+        signalCode: null,
+        note: '仅 5 列，RawLineParser.parse() 将抛出 RawLineParseException'
+      }
+    };
+
+    function runSandbox() {
+      const sampleKey = document.getElementById('sb-sample').value;
+      const sample = SAMPLES[sampleKey];
+      const failParse = document.getElementById('sb-fail-parse').checked;
+      const failSourceWrite = document.getElementById('sb-fail-source').checked;
+      const targetConnFail = document.getElementById('sb-target-conn').checked;
+      const filterDrop = document.getElementById('sb-filter-drop').checked;
+      const nullifyTime = document.getElementById('sb-nullify-time').checked;
+
+      const traceSteps = [];
+      let existsInRaw = true;
+      let existsInSource = false;
+      let existsInTarget = false;
+      let collectLog = null;
+      let syncLog = null;
+      const changedFields = [];
+
+      // Step 1: Tx1 raw_record
+      traceSteps.push({
+        phase: '采集 Tx1',
+        status: 'COMMIT',
+        color: 'var(--success)',
+        text: `CollectService.processSingleLine() 独立提交 raw_record（stationHint=${sample.stationId}）`
+      });
+
+      // Step 2: Parse
+      if (failParse || !sample.valid) {
+        const reason = failParse ? 'Injected collect parse failure' : 'Expected 8 comma-separated columns, got 5';
+        collectLog = { status: 'FAILED', errorCode: 'PARSE_ERROR', detail: reason };
+        traceSteps.push({
+          phase: '解析 + Tx3',
+          status: 'PARSE_ERROR',
+          color: 'var(--error)',
+          text: `RawLineParser.parse() 抛异常 -> 跳过 Tx2(obs_source)，独立提交 collect_log(FAILED, PARSE_ERROR)`
+        });
+        traceSteps.push({
+          phase: '同步阶段',
+          status: 'SKIPPED',
+          color: 'var(--muted-foreground)',
+          text: `SyncService.readSourceBatch() 在 obs_source 中查不到该记录，不会触发同步`
+        });
+      } else if (failSourceWrite) {
+        collectLog = { status: 'FAILED', errorCode: 'SOURCE_WRITE_ERROR', detail: 'Injected source database write failure' };
+        traceSteps.push({
+          phase: '采集 Tx2',
+          status: 'BLOCKED',
+          color: 'var(--error)',
+          text: `命中 failSourceWrite 故障开关 -> 跳过 obs_source 写入，独立提交 collect_log(FAILED, SOURCE_WRITE_ERROR)`
+        });
+        traceSteps.push({
+          phase: '同步阶段',
+          status: 'SKIPPED',
+          color: 'var(--muted-foreground)',
+          text: `obs_source 无记录，同步阶段未处理该 record_id`
+        });
+      } else {
+        existsInSource = true;
+        collectLog = { status: 'SUCCESS', errorCode: null, detail: 'Parsed and persisted into obs_source' };
+        traceSteps.push({
+          phase: '采集 Tx2 & Tx3',
+          status: 'COMMIT',
+          color: 'var(--success)',
+          text: `obs_source 写入成功（${sample.note}），独立提交 collect_log(SUCCESS)`
+        });
+
+        // Sync phase
+        if (targetConnFail) {
+          syncLog = { status: 'FAILED', errorCode: 'TARGET_CONN_FAILED', detail: 'Injected target database connection failure' };
+          traceSteps.push({
+            phase: '同步阶段',
+            status: 'FAILED',
+            color: 'var(--error)',
+            text: `SyncService.syncBatch() 命中 targetConnectionFailure -> 跳过 obs_target，写 sync_log(FAILED, TARGET_CONN_FAILED)`
+          });
+        } else if (filterDrop) {
+          syncLog = { status: 'FILTERED', errorCode: 'FILTER_RULE_DROPPED', detail: `Filtered out by sync rule (station=${sample.stationId}, signal=${sample.signalCode})` };
+          traceSteps.push({
+            phase: '同步阶段',
+            status: 'FILTERED',
+            color: 'var(--warning)',
+            text: `SyncService.isFilteredOut() 命中站点 BJ01 -> 跳过 obs_target，写 sync_log(FILTERED, FILTER_RULE_DROPPED)`
+          });
+        } else {
+          existsInTarget = true;
+          if (nullifyTime && sample.observationTime !== null) {
+            changedFields.push('observation_time');
+            syncLog = { status: 'TRANSFORMED', errorCode: 'TIME_TRANSFORM_NULLIFIED', detail: 'observation_time nullified during sync transformation' };
+            traceSteps.push({
+              phase: '同步 Upsert + 日志',
+              status: 'TRANSFORMED',
+              color: 'var(--warning)',
+              text: `observation_time 被置空后 Upsert 到 obs_target，写 sync_log(TRANSFORMED, TIME_TRANSFORM_NULLIFIED)`
+            });
+          } else {
+            syncLog = { status: 'SUCCESS', errorCode: null, detail: 'Synced into obs_target' };
+            traceSteps.push({
+              phase: '同步 Upsert + 日志',
+              status: 'SUCCESS',
+              color: 'var(--success)',
+              text: `原样 Upsert 到 obs_target，独立提交 sync_log(SUCCESS)`
+            });
+          }
+        }
+      }
+
+      // Render Verdict Badge
+      const verdictEl = document.getElementById('sb-verdict-badge');
+      if (existsInRaw && existsInSource && existsInTarget && changedFields.length === 0) {
+        verdictEl.textContent = '全链路一致';
+        verdictEl.style.color = 'var(--success)';
+        verdictEl.style.borderColor = 'var(--success)';
+      } else if (existsInTarget && changedFields.length > 0) {
+        verdictEl.textContent = '同步发生字段失真';
+        verdictEl.style.color = 'var(--warning)';
+        verdictEl.style.borderColor = 'var(--warning)';
+      } else {
+        verdictEl.textContent = '链路中途截断（证据已留存）';
+        verdictEl.style.color = 'var(--error)';
+        verdictEl.style.borderColor = 'var(--error)';
+      }
+
+      // Render Steps
+      document.getElementById('sb-trace-steps').innerHTML = traceSteps.map(t => `
+        <div class="flex items-start gap-2.5 p-2 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+          <span class="font-mono px-1.5 py-0.5 rounded text-xs shrink-0 border" style="color:${t.color}; border-color:${t.color}">${t.phase} · ${t.status}</span>
+          <span class="leading-relaxed">${t.text}</span>
+        </div>
+      `).join('');
+
+      // Render Source DB State
+      document.getElementById('sb-source-db').innerHTML = `
+        <div class="p-2 rounded bg-[var(--background)] border border-[var(--border)]">
+          <span style="color:var(--success)">✓ raw_record</span>: 已落盘（永不回滚）
+        </div>
+        <div class="p-2 rounded bg-[var(--background)] border border-[var(--border)]">
+          <span style="color:${existsInSource ? 'var(--success)' : 'var(--error)'}">${existsInSource ? '✓' : '✗'} obs_source</span>: ${existsInSource ? `station=${sample.stationId}, time=${sample.observationTime}` : '未写入'}
+        </div>
+        <div class="p-2 rounded bg-[var(--background)] border border-[var(--border)]">
+          <span style="color:var(--chart-1)">✓ collect_log</span>: ${collectLog.status}${collectLog.errorCode ? ' / ' + collectLog.errorCode : ''}
+        </div>
+      `;
+
+      // Render Target DB State
+      document.getElementById('sb-target-db').innerHTML = `
+        <div class="p-2 rounded bg-[var(--background)] border border-[var(--border)]">
+          <span style="color:${existsInTarget ? 'var(--success)' : 'var(--error)'}">${existsInTarget ? '✓' : '✗'} obs_target</span>: ${existsInTarget ? `station=${sample.stationId}, time=${changedFields.includes('observation_time') ? 'NULL (被篡改)' : sample.observationTime}` : '未写入'}
+        </div>
+        <div class="p-2 rounded bg-[var(--background)] border border-[var(--border)]">
+          <span style="color:${syncLog ? 'var(--chart-2)' : 'var(--muted-foreground)'}">${syncLog ? '✓' : '—'} sync_log</span>: ${syncLog ? `${syncLog.status}${syncLog.errorCode ? ' / ' + syncLog.errorCode : ''}` : '未触发同步'}
+        </div>
+      `;
+
+      // Render DiffSummary JSON
+      const diffObj = {
+        existsInRaw,
+        existsInSource,
+        existsInTarget,
+        changedFields
+      };
+      document.getElementById('sb-diff-json').textContent = JSON.stringify(diffObj, null, 2);
+    }
+
+    document.getElementById('sb-run').addEventListener('click', runSandbox);
+    document.getElementById('sb-reset').addEventListener('click', () => {
+      document.getElementById('sb-sample').value = 'normal';
+      document.getElementById('sb-fail-parse').checked = false;
+      document.getElementById('sb-fail-source').checked = false;
+      document.getElementById('sb-target-conn').checked = false;
+      document.getElementById('sb-filter-drop').checked = false;
+      document.getElementById('sb-nullify-time').checked = false;
+      runSandbox();
+    });
+
+    // Initial sandbox render
+    runSandbox();
+  </script>
+</body>
+</html>
